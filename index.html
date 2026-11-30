@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LB 발밑 바닥 판정 시뮬레이터 — 자유형 지형</title>
+<style>
+  :root { --ink:#2a2622; --mute:#6f675d; --paper:#f6f2ea; --card:#fffdf8; --line:#ddd4c4; --gold:#9a7b4f; --slate:#4f6b82; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font-family:"Noto Sans KR","Malgun Gothic",sans-serif; font-size:15px; line-height:1.55; word-break:keep-all; }
+  header { padding:14px 18px 6px; }
+  header h1 { font-size:19px; margin:0 0 2px; letter-spacing:-.02em; }
+  header p { margin:0; color:var(--mute); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:14px; padding:10px 18px 18px; align-items:start; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; padding:8px 10px 14px; } header { padding:10px 12px 4px; } }
+  .stage { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px; }
+  canvas { display:block; width:100%; height:auto; border-radius:6px; touch-action:none; cursor:grab; }
+  canvas.drag { cursor:grabbing; }
+  .bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .bar button, .bar label { font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; cursor:pointer; user-select:none; min-height:34px; display:inline-flex; align-items:center; gap:6px; }
+  .bar button.on, .bar label.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .bar input { margin:0; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .panel + .panel { margin-top:10px; }
+  .panel h2 { font-size:12px; letter-spacing:.12em; color:var(--gold); margin:0 0 6px; font-weight:700; }
+  .big { font-size:24px; font-weight:800; letter-spacing:-.02em; margin:0; }
+  .src { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; color:#fff; margin-left:6px; vertical-align:middle; }
+  .src.patch { background:#c0442a; } .src.paint { background:#4b7a3a; } .src.mesh { background:var(--slate); } .src.none { background:#888; }
+  .tags { margin:6px 0 0; padding:0; list-style:none; }
+  .tags li { background:#f3ede2; border-radius:6px; padding:4px 8px; margin-top:4px; font-size:14px; }
+  .kv { display:grid; grid-template-columns:88px 1fr; gap:2px 8px; font-size:13px; margin-top:8px; }
+  .kv dt { color:var(--mute); } .kv dd { margin:0; }
+  .preview { margin-top:8px; padding:8px 10px; border-left:3px solid var(--gold); background:#faf6ee; font-size:14px; }
+  .cmp { display:none; } .cmp.show { display:block; }
+  .diff { color:#b23a1e; font-weight:700; }
+  .same { color:#4b7a3a; font-weight:700; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; color:var(--mute); margin-top:6px; }
+  .legend i { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  table.t { width:100%; border-collapse:collapse; font-size:12px; }
+  table.t td { border-top:1px solid var(--line); padding:3px 4px; vertical-align:top; }
+  table.t tr { cursor:pointer; } table.t tr:hover { background:#f3ede2; }
+  .ok { color:#3b7a2a; font-weight:700; } .ng { color:#b23a1e; font-weight:700; }
+  details summary { cursor:pointer; font-size:13px; color:var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>발밑 바닥 판정 — 자유형 지형 시뮬레이터</h1>
+  <p>캐릭터 말(●)을 끌어 보세요. 중심점에서 아래로 쏜 선이 닿은 바닥 면을 판정합니다. 우선순위: 장판 &gt; 칠한 영역 &gt; 메시 재질. 소품(조약돌·꽃·자동 이끼)은 판정하지 않습니다.</p>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="cv" width="1200" height="800" aria-label="작은 정원 장면"></canvas>
+    <div class="bar">
+      <label id="lOld"><input type="checkbox" id="chkOld"> 옛 방식(1m 칸) 겹쳐 보기</label>
+      <label id="lAir"><input type="checkbox" id="chkAir"> 공중(점프·사다리)</label>
+      <button id="btnLayer" title="다리가 있는 곳에서 위층/아래층">다리: 아래로 지나감</button>
+      <button id="btnRay">옆에서 본 단면</button>
+    </div>
+    <div class="legend">
+      <span><i style="background:#7fa85a"></i>풀</span><span><i style="background:#8a6a45"></i>진흙</span><span><i style="background:#6fa9c4"></i>얕은 물</span>
+      <span><i style="background:#c9b99a"></i>자갈길</span><span><i style="background:#b59b78"></i>흙(지형)</span><span><i style="background:#9a958c"></i>바위·돌담</span>
+      <span><i style="background:#a07a4c"></i>나무 다리</span><span><i style="background:#3d3a35"></i>기름 장판</span><span><i style="background:#e0602e"></i>불 장판</span>
+      <span>· 진한 색 = 판정되는 칠한 영역(칠 세기 0.5 이상), 옅은 번짐 = 그림만</span>
+    </div>
+  </section>
+  <aside>
+    <div class="panel" id="res">
+      <h2>새 방식 — 아래로 쏜 선</h2>
+      <p class="big"><span id="fName">-</span><span id="fSrc" class="src">-</span></p>
+      <ul class="tags" id="fTags"></ul>
+      <div class="preview" id="fPrev">-</div>
+      <dl class="kv">
+        <dt>중심점</dt><dd id="kPos">-</dd>
+        <dt>닿은 면</dt><dd id="kHit">-</dd>
+        <dt>경사</dt><dd id="kSlope">-</dd>
+        <dt>무시한 것</dt><dd id="kIgn">-</dd>
+        <dt>칠 세기</dt><dd id="kMask">-</dd>
+      </dl>
+    </div>
+    <div class="panel cmp" id="cmp">
+      <h2>옛 방식 — 1m 칸 조회</h2>
+      <p style="margin:0">칸 <b id="oCell">-</b> → <b id="oName">-</b> <span id="oSrc" class="src">-</span></p>
+      <p style="margin:6px 0 0" id="oDiff">-</p>
+    </div>
+    <div class="panel">
+      <h2>자동 테스트 <span id="tSum"></span></h2>
+      <details open><summary>행을 누르면 말이 그 자리로 갑니다</summary>
+      <table class="t" id="tTable"></table></details>
+    </div>
+  </aside>
+</main>
+<script src="js/rules.js"></script>
+<script src="js/tests.js"></script>
+<script>
+(() => {
+  'use strict';
+  const R = window.LBRules, scene = R.makeScene();
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const PX = 100, W = scene.size.w, H = scene.size.h;     // 1m = 100px (캔버스 내부 해상도)
+  const state = { x: 3.0, y: 7.2, old: false, air: false, layer: 'lower', side: false, drag: false, trail: [] };
+  const params = new URLSearchParams(location.search);
+  if (params.has('x')) state.x = +params.get('x');
+  if (params.has('y')) state.y = +params.get('y');
+  if (params.get('old') === '1') state.old = true;
+  if (params.get('layer') === 'upper') state.layer = 'upper';
+
+  const COL = { dirt:[181,155,120], grass:[127,168,90], gravel:[201,185,154], mud:[138,106,69], water:[111,169,196] };
+  // ---- 바닥 그림(한 번만 계산) ----
+  const base = document.createElement('canvas'); base.width = W * PX; base.height = H * PX;
+  (function paintBase() {
+    const b = base.getContext('2d'), img = b.createImageData(base.width, base.height), d = img.data;
+    const step = 2;
+    for (let py = 0; py < base.height; py += step) for (let px = 0; px < base.width; px += step) {
+      const x = (px + 1) / PX, y = (py + 1) / PX;
+      let c = COL.dirt.slice();
+      for (const L of scene.paint) {
+        const m = R.paintMask(L, x, y);
+        if (m > 0) { const k = L.floor === 'water' ? 'water' : L.floor; const t = COL[k]; const a = m >= R.RULE.PAINT_THRESHOLD ? 1 : m * 0.7; c = c.map((v, i) => v * (1 - a) + t[i] * a); }
+      }
+      // 높이 음영 (언덕)
+      const z = R.terrainZ(scene, x, y), zx = R.terrainZ(scene, x + 0.05, y);
+      const shade = 1 + (z - zx) * 6 + z * 0.12;
+      // 잔결 (미니어처 질감)
+      const n = (Math.sin(x * 47.1 + y * 13.7) * Math.sin(x * 9.3 - y * 31.9)) * 6;
+      for (let yy = 0; yy < step; yy++) for (let xx = 0; xx < step; xx++) {
+        const i = ((py + yy) * base.width + (px + xx)) * 4;
+        d[i] = Math.max(0, Math.min(255, c[0] * shade + n)); d[i + 1] = Math.max(0, Math.min(255, c[1] * shade + n)); d[i + 2] = Math.max(0, Math.min(255, c[2] * shade + n)); d[i + 3] = 255;
+      }
+    }
+    b.putImageData(img, 0, 0);
+    // 언덕 등고선
+    b.strokeStyle = 'rgba(60,50,30,.18)'; b.lineWidth = 1.5;
+    for (const h of scene.terrain.hills) for (const lv of [0.15, 0.3, 0.45]) {
+      const r = h.s * Math.sqrt(-2 * Math.log(lv / h.h)); b.beginPath(); b.arc(h.x * PX, h.y * PX, r * PX, 0, 7); b.stroke();
+    }
+  })();
+
+  function drawScene() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(base, 0, 0);
+    // 바위 언덕 (높이 메시)
+    const rk = scene.meshes.find(m => m.id === 'rockhill');
+    for (const lv of [0.25, 0.45, 0.7, 0.95, 1.2]) {
+      const r = rk.s * Math.sqrt(-2 * Math.log(lv / rk.h));
+      ctx.beginPath(); ctx.ellipse(rk.x * PX, rk.y * PX, r * PX * 1.04, r * PX * 0.97, 0.3, 0, 7);
+      const g = 120 + lv * 70; ctx.fillStyle = `rgb(${g},${g - 4},${g - 12})`; ctx.fill();
+      ctx.strokeStyle = 'rgba(40,35,30,.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    // 장판
+    for (const p of scene.patches.slice().sort((a, b) => a.order - b.order)) {
+      ctx.beginPath(); ctx.arc(p.x * PX, p.y * PX, p.r * PX, 0, 7);
+      if (p.floor === 'oil') { ctx.fillStyle = 'rgba(40,36,32,.72)'; ctx.fill(); ctx.strokeStyle = 'rgba(160,140,200,.8)'; }
+      else { const g = ctx.createRadialGradient(p.x * PX, p.y * PX, 5, p.x * PX, p.y * PX, p.r * PX); g.addColorStop(0, 'rgba(255,210,90,.85)'); g.addColorStop(1, 'rgba(224,80,30,.75)'); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(150,40,10,.9)'; }
+      ctx.lineWidth = 3; ctx.setLineDash([10, 6]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 22px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(R.FLOORS[p.floor].name, p.x * PX + (p.floor === 'oil' ? -25 : 25), p.y * PX + (p.floor === 'oil' ? -30 : 40));
+    }
+    // 돌담 (곡선 낮은 벽)
+    const wall = scene.meshes.find(m => m.id === 'wall');
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#6f6a62'; ctx.lineWidth = wall.half * 2 * PX + 6; pathLine(wall.path); ctx.stroke();
+    ctx.strokeStyle = '#a7a196'; ctx.lineWidth = wall.half * 2 * PX - 4; pathLine(wall.path); ctx.stroke();
+    ctx.strokeStyle = 'rgba(80,75,68,.6)'; ctx.lineWidth = 2;
+    for (let i = 1; i < wall.path.length - 1; i += 2) { const [a, b] = wall.path[i]; ctx.beginPath(); ctx.arc(a * PX, b * PX, 7, 0, 7); ctx.stroke(); }
+    // 나무 다리
+    const br = scene.meshes.find(m => m.id === 'bridge');
+    const top = state.layer === 'upper';
+    ctx.globalAlpha = top ? 1 : 0.55;
+    ctx.fillStyle = '#a07a4c'; ctx.beginPath(); br.poly.forEach(([a, b], i) => i ? ctx.lineTo(a * PX, b * PX) : ctx.moveTo(a * PX, b * PX)); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#5d4426'; ctx.lineWidth = 2;
+    for (let x = br.poly[0][0] + 0.2; x < br.poly[1][0]; x += 0.2) { ctx.beginPath(); ctx.moveTo(x * PX, br.poly[0][1] * PX); ctx.lineTo(x * PX, br.poly[2][1] * PX); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    // 소품
+    for (const p of scene.props) {
+      if (p.kind === '조약돌') { ctx.fillStyle = '#d8d2c6'; ctx.strokeStyle = '#7b756b'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(p.x * PX, p.y * PX, p.r * PX, p.r * PX * 0.75, 0.4, 0, 7); ctx.fill(); ctx.stroke(); }
+      else if (p.kind === '꽃') { for (let k = 0; k < 6; k++) { const a = k * 1.05; ctx.fillStyle = k % 2 ? '#c9a0dc' : '#f2e6a0'; ctx.beginPath(); ctx.arc(p.x * PX + Math.cos(a) * p.r * 55, p.y * PX + Math.sin(a) * p.r * 55, 6, 0, 7); ctx.fill(); } }
+      else { ctx.fillStyle = 'rgba(90,140,60,.75)'; for (let k = 0; k < 9; k++) { ctx.beginPath(); ctx.arc(p.x * PX + Math.cos(k * 2.4) * p.r * 60 * (k % 3) / 2, p.y * PX + Math.sin(k * 2.4) * p.r * 60 * (k % 3) / 2, 7, 0, 7); ctx.fill(); } }
+    }
+    // 옛 방식 칸
+    if (state.old) {
+      ctx.strokeStyle = 'rgba(30,30,30,.35)'; ctx.lineWidth = 1.5;
+      for (let x = 0; x <= W; x++) { ctx.beginPath(); ctx.moveTo(x * PX, 0); ctx.lineTo(x * PX, H * PX); ctx.stroke(); }
+      for (let y = 0; y <= H; y++) { ctx.beginPath(); ctx.moveTo(0, y * PX); ctx.lineTo(W * PX, y * PX); ctx.stroke(); }
+      const cx = Math.floor(state.x), cy = Math.floor(state.y);
+      ctx.fillStyle = 'rgba(178,58,30,.18)'; ctx.fillRect(cx * PX, cy * PX, PX, PX);
+      ctx.strokeStyle = '#b23a1e'; ctx.lineWidth = 4; ctx.strokeRect(cx * PX + 2, cy * PX + 2, PX - 4, PX - 4);
+      ctx.fillStyle = '#b23a1e'; ctx.beginPath(); ctx.arc((cx + 0.5) * PX, (cy + 0.5) * PX, 6, 0, 7); ctx.fill();
+    }
+    // 이동 자취
+    if (state.trail.length > 1) { ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 3; ctx.setLineDash([6, 6]); ctx.beginPath(); state.trail.forEach((p, i) => i ? ctx.lineTo(p.x * PX, p.y * PX) : ctx.moveTo(p.x * PX, p.y * PX)); ctx.stroke(); ctx.setLineDash([]); }
+    // 캐릭터 말 (베이스 지름 0.5m)
+    const X = state.x * PX, Y = state.y * PX;
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(X + 5, Y + 7, 26, 22, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = state.air ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.85)'; ctx.strokeStyle = '#2a2622'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(X, Y, 25, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2a2622'; ctx.beginPath(); ctx.arc(X, Y, 6, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#2a2622'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X - 12, Y); ctx.lineTo(X + 12, Y); ctx.moveTo(X, Y - 12); ctx.lineTo(X, Y + 12); ctx.stroke();
+    if (state.side) drawSide();
+  }
+  function pathLine(pts) { ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(a * PX, b * PX) : ctx.moveTo(a * PX, b * PX)); }
+
+  // 옆에서 본 단면 (말이 있는 가로줄)
+  function drawSide() {
+    const h = 200, y0 = cv.height - h, sc = 80;
+    ctx.fillStyle = 'rgba(255,253,248,.93)'; ctx.fillRect(0, y0, cv.width, h);
+    ctx.strokeStyle = '#ddd4c4'; ctx.lineWidth = 2; ctx.strokeRect(0, y0, cv.width, h);
+    const g = y0 + h - 40;
+    const layers = {};
+    for (let px = 0; px <= cv.width; px += 4) {
+      const x = px / PX;
+      for (const f of R.surfacesAt(scene, x, state.y)) { (layers[f.id] = layers[f.id] || []).push([px, g - f.z * sc, f]); }
+    }
+    const color = { terrain: '#8a6a45', rockhill: '#8f8a80', wall: '#6f6a62', bridge: '#a07a4c' };
+    for (const id in layers) {
+      ctx.strokeStyle = color[id] || '#333'; ctx.lineWidth = id === 'terrain' ? 4 : 6; ctx.beginPath();
+      let prev = null;
+      for (const [px, py] of layers[id]) { if (prev !== null && px - prev > 4) ctx.moveTo(px, py); else if (prev === null) ctx.moveTo(px, py); else ctx.lineTo(px, py); prev = px; }
+      ctx.stroke();
+    }
+    const r = cur.res, X = state.x * PX;
+    const fz = cur.z;
+    ctx.fillStyle = '#2a2622'; ctx.beginPath(); ctx.arc(X, g - fz * sc - (state.air ? 40 : 0) - 14, 12, 0, 7); ctx.fill();
+    if (!state.air) {
+      ctx.strokeStyle = '#c0442a'; ctx.lineWidth = 3; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(X, g - (fz + R.RULE.RAY_START) * sc); ctx.lineTo(X, g - (r.hit ? r.hit.z : fz - 1) * sc); ctx.stroke(); ctx.setLineDash([]);
+      if (r.hit) { ctx.fillStyle = '#c0442a'; ctx.beginPath(); ctx.arc(X, g - r.hit.z * sc, 6, 0, 7); ctx.fill(); }
+    }
+    ctx.fillStyle = '#6f675d'; ctx.font = '20px "Noto Sans KR",sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('옆에서 본 단면 (y = ' + state.y.toFixed(2) + 'm). 빨간 점선 = 아래로 쏜 선, 빨간 점 = 닿은 바닥 면', 12, y0 + 26);
+  }
+
+  // ---- 판정과 표시 ----
+  let cur = {};
+  const $ = (id) => document.getElementById(id);
+  const srcClass = (s) => s === '장판' ? 'patch' : s === '칠한 영역' ? 'paint' : s === '메시 재질' ? 'mesh' : 'none';
+  function update() {
+    const z = R.footZAt(scene, state.x, state.y, state.layer);
+    const res = R.judgeFloor(scene, { x: state.x, y: state.y, z }, { airborne: state.air });
+    cur = { res, z };
+    $('fName').textContent = res.floorName;
+    $('fSrc').textContent = res.source; $('fSrc').className = 'src ' + srcClass(res.source);
+    $('fTags').innerHTML = res.tags.length ? res.tags.map(t => `<li><b>[${t.name}]</b> ${t.effect}</li>`).join('') : '<li>부여 태그 없음</li>';
+    $('fPrev').textContent = R.previewText(res);
+    $('kPos').textContent = `x ${state.x.toFixed(2)} · y ${state.y.toFixed(2)} m · 발 높이 ${z.toFixed(2)} m`;
+    $('kHit').textContent = res.hit ? `${res.hit.name} (높이 ${res.hit.z.toFixed(2)} m, 재질 ${res.hit.meshFloor})` : '-';
+    $('kSlope').textContent = res.hit ? res.hit.slopeDeg.toFixed(0) + '°' + (res.walkable ? '' : ' — 설 수 없음') : '-';
+    const ign = [...(res.propsIgnored || []), ...((res.above || []).map(n => n + '(머리 위)'))];
+    if (res.patchesCovering && res.patchesCovering.length > 1) ign.push('아래 장판 ' + res.patchesCovering.slice(1).join(', '));
+    $('kIgn').textContent = ign.length ? ign.join(', ') : '-';
+    const ms = res.paintMasks ? Object.entries(res.paintMasks).filter(([, v]) => v > 0).map(([k, v]) => R.FLOORS[scene.paint.find(L => L.id === k).floor].name + ' ' + v.toFixed(2)) : [];
+    $('kMask').textContent = ms.length ? ms.join(' · ') : '-';
+    $('cmp').classList.toggle('show', state.old);
+    $('lOld').classList.toggle('on', state.old); $('lAir').classList.toggle('on', state.air);
+    $('btnLayer').textContent = state.layer === 'upper' ? '다리: 위로 건넘' : '다리: 아래로 지나감';
+    $('btnLayer').classList.toggle('on', state.layer === 'upper');
+    $('btnRay').classList.toggle('on', state.side);
+    if (state.old) {
+      const o = R.judgeOld(scene, { x: state.x, y: state.y }, state.layer);
+      $('oCell').textContent = `(${o.cell[0]}, ${o.cell[1]})`;
+      $('oName').textContent = o.floorName; $('oSrc').textContent = o.source; $('oSrc').className = 'src ' + srcClass(o.source);
+      const same = state.air ? false : o.floorName === res.floorName;
+      $('oDiff').innerHTML = same ? '<span class="same">두 방식 결과 같음</span>' : `<span class="diff">결과 다름</span> — 칸 방식은 칸 중심(빨간 점)의 바닥을 씁니다. 말은 실제로 <b>${res.floorName}</b>에 서 있습니다.`;
+    }
+    drawScene();
+  }
+
+  // ---- 끌기 (마우스·터치 공통) ----
+  function toWorld(ev) { const r = cv.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H }; }
+  cv.addEventListener('pointerdown', ev => { try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* 합성 이벤트 */ } state.drag = true; cv.classList.add('drag'); const p = toWorld(ev); state.trail = []; move(p); });
+  cv.addEventListener('pointermove', ev => { if (!state.drag) return; move(toWorld(ev)); });
+  const end = () => { state.drag = false; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  function move(p) { state.x = Math.max(0.05, Math.min(W - 0.05, p.x)); state.y = Math.max(0.05, Math.min(H - 0.05, p.y)); state.trail.push({ x: state.x, y: state.y }); if (state.trail.length > 400) state.trail.shift(); update(); }
+
+  $('chkOld').checked = state.old;
+  $('chkOld').addEventListener('change', e => { state.old = e.target.checked; update(); });
+  $('chkAir').addEventListener('change', e => { state.air = e.target.checked; update(); });
+  $('btnLayer').addEventListener('click', () => { state.layer = state.layer === 'upper' ? 'lower' : 'upper'; update(); });
+  $('btnRay').addEventListener('click', () => { state.side = !state.side; update(); });
+
+  // ---- 테스트 표 (같은 순수 함수를 직접 부른다) ----
+  const T = window.LBTests.run(R);
+  window.LB_TEST_RESULT = T;
+  $('tSum').innerHTML = `<span class="${T.failed ? 'ng' : 'ok'}">${T.passed}/${T.total} 통과</span>`;
+  $('tTable').innerHTML = T.results.map((r, i) => `<tr data-i="${i}"><td>${r.id}</td><td>${r.case}</td><td>${r.actual.floor}</td><td class="${r.pass ? 'ok' : 'ng'}">${r.pass ? '통과' : '실패'}</td></tr>`).join('');
+  $('tTable').addEventListener('click', e => {
+    const tr = e.target.closest('tr'); if (!tr) return;
+    const c = T.results[+tr.dataset.i].input;
+    const last = c.path ? c.path[c.path.length - 1] : [c.x, c.y];
+    state.x = last[0]; state.y = last[1]; state.air = !!c.airborne; $('chkAir').checked = state.air;
+    state.layer = c.mode || 'lower';
+    state.trail = c.path ? c.path.map(p => ({ x: p[0], y: p[1] })) : [];
+    update();
+  });
+  update();
+  // 주소 뒤 ?drag=x1,y1;x2,y2;... : 열자마자 그 경로로 말을 끌어 본다 (캡처·확인용)
+  if (params.has('air')) { state.air = params.get('air') === '1'; $('chkAir').checked = state.air; }
+  if (params.get('side') === '1') state.side = true;
+  if (params.has('drag')) {
+    const pts = params.get('drag').split(';').map(s => s.split(',').map(Number));
+    const r = cv.getBoundingClientRect();
+    const fire = (t, [x, y]) => cv.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 1, clientX: r.left + x / W * r.width, clientY: r.top + y / H * r.height, buttons: 1 }));
+    fire('pointerdown', pts[0]); for (const p of pts.slice(1)) fire('pointermove', p); fire('pointerup', pts[pts.length - 1]);
+  }
+  update();
+})();
+</script>
+</body>
+</html>
